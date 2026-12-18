@@ -2,7 +2,7 @@
 
 ## tools
 
-ARG KLIPPER_REPOSITORY=https://github.com/klipper3d/klipper
+ARG KLIPPER_REPOSITORY=https://github.com/KalicoCrew/kalico
 ARG MOONRAKER_REPOSITORY=https://github.com/Arksine/moonraker
 ARG KLIPPER_SHA
 ARG MOONRAKER_SHA
@@ -193,7 +193,6 @@ COPY --from=build_moonraker /build/moonraker-env ./moonraker-env/
 COPY --from=build_mjpg_streamer /build/mjpg-streamer/mjpg-streamer-experimental ./mjpg-streamer/
 
 COPY --from=others_source /build/klipper-virtual-pins/virtual_pins.py ./klipper/klippy/extras/virtual_pins.py
-COPY --from=others_source /build/kiauh/kiauh/extensions/gcode_shell_cmd/assets/gcode_shell_command.py ./klipper/klippy/extras/gcode_shell_command.py
 COPY --from=others_source /build/kiauh/kiauh/extensions/gcode_shell_cmd/assets/shell_command.cfg ./printer_data/config/printer/shell_command.cfg
 COPY --from=others_source /build/moonraker-timelapse/component/timelapse.py ./moonraker/moonraker/components/timelapse.py
 COPY --from=others_source /build/moonraker-timelapse/klipper_macro/timelapse.cfg ./printer_data/config/printer/timelapse.cfg

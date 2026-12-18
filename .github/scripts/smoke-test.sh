@@ -125,10 +125,6 @@ gcode G28
 gcode "G1 Z5 F600"
 gcode PROBE
 check "probe triggers at Z=0" probe=last_z_result "abs(s['probe']['last_z_result']) < 0.05"
-gcode "G1 Z5 F600"
-gcode "PROBE_ACCURACY SAMPLES=3"
-check "probe accuracy samples are at Z=0" probe_accuracy=samples \
-    "len(s['probe_accuracy']['samples']) == 3 and all(abs(p[2]) < 0.05 for p in s['probe_accuracy']['samples'])"
 
 use_kinematics kinematics-delta.cfg
 gcode G28

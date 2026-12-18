@@ -77,7 +77,7 @@ main(int argc, char **argv)
         motion_add_defaults();
 
     // Initial setup
-    int ret = console_setup(serial);
+    int ret = console_setup(serial, 0660, -1);
     if (ret)
         return -1;
     fprintf(stderr, "Virtual MCU started: serial=%s\n", serial);
