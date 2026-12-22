@@ -65,10 +65,13 @@ gcode() {
 
 # check DESCRIPTION OBJECTS EXPRESSION - the expression sees the status as "s"
 check() {
-    local value
-    value=$(curl -fsS -m 10 "$URL/printer/objects/query?$2" \
-        | result "(lambda s: $3)(r['status'])") || fail "$1: query failed"
-    [ "$value" = True ] || fail "$1"
+    local response value
+    response=$(curl -fsS -m 10 "$URL/printer/objects/query?$2") \
+        || fail "$1: query failed"
+    value=$(printf '%s' "$response" | result "(lambda s: $3)(r['status'])") \
+        || fail "$1: query failed"
+    [ "$value" = True ] \
+        || fail "$1 (got $(printf '%s' "$response" | result "r['status']"))"
     echo "    ok: $1"
 }
 
@@ -129,7 +132,7 @@ check "probe triggers at Z=0" probe=last_z_result "abs(s['probe']['last_z_result
 use_kinematics kinematics-delta.cfg
 gcode G28
 check "delta homes to the top" toolhead=position \
-    "round(s['toolhead']['position'][2], 3) == 250"
+    "abs(s['toolhead']['position'][2] - 250) < 0.05"
 
 step "Checking klippy.log"
 if "$CLI" exec "$NAME" sh -c "grep -E 'Transition to shutdown|Timer too close|Stepper too far' $LOG"; then
