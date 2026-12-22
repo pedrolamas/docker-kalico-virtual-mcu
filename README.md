@@ -50,13 +50,23 @@ The printer's main MCU is a native "virtual MCU": the Klipper micro-controller c
 
 The virtual MCU simulates heaters: each "thermal zone" pairs a heater pin with a thermistor (EPCOS 100K B57560G104F, 4.7K pull-up) sensor pin, and the temperature follows the heater's duty cycle. The default zones match the bundled configuration:
 
-| Heater | Heater pin | Sensor pin | Preset   |
-| ------ | ---------- | ---------- | -------- |
-| `extruder`   | `PD7` | `PA5` | `hotend` (~200°C in 40s, 300°C max) |
-| `extruder1`  | `PD3` | `PA6` | `hotend` |
-| `heater_bed` | `PB4` | `PA7` | `bed` (~60°C in 150s, 130°C max) |
+| Heater       | Heater pin | Sensor pin | Preset                              |
+| ------------ | ---------- | ---------- | ----------------------------------- |
+| `extruder`   | `PD7`      | `PA5`      | `hotend` (~200°C in 40s, 300°C max) |
+| `extruder1`  | `PD3`      | `PA6`      | `hotend`                            |
+| `heater_bed` | `PB4`      | `PA7`      | `bed` (~60°C in 150s, 130°C max)    |
 
 If you use your own `printer.cfg` with different pins, replace the zones with `-T HEATER_PIN:SENSOR_PIN:PRESET` options (repeatable, or `-T none` to disable them), for example `-e VIRTUAL_MCU_ARGS="-T PD5:PA0:hotend -T PD6:PA1:bed"`. Analog pins without a zone read a constant 25°C.
+
+If a heater in your config uses a different thermistor or pull-up resistor, add them to its zone as `-T HEATER_PIN:SENSOR_PIN:PRESET:THERMISTOR[:PULLUP]`, with the pull-up in ohms (4700 by default), for example `-T PD7:PA5:hotend:104gt2:2200`:
+
+| Thermistor | Klipper `sensor_type`              |
+| ---------- | ---------------------------------- |
+| `epcos`    | `EPCOS 100K B57560G104F` (default) |
+| `104gt2`   | `ATC Semitec 104GT-2`              |
+| `104nt4`   | `ATC Semitec 104NT-4-R025H42G`     |
+| `3950`     | `Generic 3950`                     |
+| `mgb18`    | `NTC 100K MGB18-104F39050L32`      |
 
 ### Simulated endstops and probe
 

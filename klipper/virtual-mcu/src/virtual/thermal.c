@@ -13,14 +13,14 @@
 
 #include <math.h> // exp
 #include <stdio.h> // fprintf
-#include <stdlib.h> // rand_r
+#include <stdlib.h> // rand_r, strtod
 #include <string.h> // strchr
 #include "autoconf.h" // CONFIG_CLOCK_FREQ
 #include "virtual.h" // struct virtual_pin
 
 #define AMBIENT_TEMP 25.
 #define KELVIN_TO_CELSIUS -273.15
-#define PULLUP_RESISTOR 4700.
+#define DEFAULT_PULLUP 4700.
 
 struct thermal_preset {
     const char *name;
@@ -35,9 +35,30 @@ static const struct thermal_preset presets[] = {
     { "bed", 130., 370. },
 };
 
+// Three calibration points, or one point and a beta, as in
+// klippy/extras/temperature_sensors.cfg
+struct thermistor {
+    const char *name;
+    double t1, r1, t2, r2, t3, r3, beta;
+};
+
+static const struct thermistor thermistors[] = {
+    // EPCOS 100K B57560G104F (the default)
+    { "epcos", 25., 100000., 150., 1641.9, 250., 226.15 },
+    // ATC Semitec 104GT-2
+    { "104gt2", 20., 126800., 150., 1360., 300., 80.65 },
+    // ATC Semitec 104NT-4-R025H42G
+    { "104nt4", 25., 100000., 160., 1074., 300., 82.78 },
+    // Generic 3950
+    { "3950", 25., 100000., 150., 1770., 250., 230. },
+    // NTC 100K MGB18-104F39050L32
+    { .name = "mgb18", .t1 = 25., .r1 = 100000., .beta = 4100. },
+};
+
 struct thermal_zone {
     struct virtual_pin *heater, *sensor;
     const struct thermal_preset *preset;
+    double sh_c1, sh_c2, sh_c3, pullup;
     double temp;
     uint32_t last_update, last_change, on_ticks;
     int started;
@@ -56,17 +77,22 @@ static const char *default_zones[] = {
 
 
 /****************************************************************
- * Thermistor (EPCOS 100K B57560G104F with a 4.7K pull-up)
+ * Thermistor
  ****************************************************************/
 
-static double sh_c1, sh_c2, sh_c3;
-
-// Steinhart-Hart coefficients from three calibration points - same
-// calculation as klippy/extras/thermistor.py
+// Steinhart-Hart coefficients from three calibration points, or from a
+// beta - same calculation as klippy/extras/thermistor.py
 static void
-thermistor_setup(double t1, double r1, double t2, double r2
-                 , double t3, double r3)
+thermistor_setup(struct thermal_zone *z, const struct thermistor *t)
 {
+    if (t->beta) {
+        z->sh_c3 = 0.;
+        z->sh_c2 = 1. / t->beta;
+        z->sh_c1 = 1. / (t->t1 - KELVIN_TO_CELSIUS) - z->sh_c2 * log(t->r1);
+        return;
+    }
+    double t1 = t->t1, r1 = t->r1, t2 = t->t2, r2 = t->r2;
+    double t3 = t->t3, r3 = t->r3;
     double inv_t1 = 1. / (t1 - KELVIN_TO_CELSIUS);
     double inv_t2 = 1. / (t2 - KELVIN_TO_CELSIUS);
     double inv_t3 = 1. / (t3 - KELVIN_TO_CELSIUS);
@@ -76,23 +102,27 @@ thermistor_setup(double t1, double r1, double t2, double r2
     double inv_t12 = inv_t1 - inv_t2, inv_t13 = inv_t1 - inv_t3;
     double ln_r12 = ln_r1 - ln_r2, ln_r13 = ln_r1 - ln_r3;
     double ln3_r12 = ln3_r1 - ln3_r2, ln3_r13 = ln3_r1 - ln3_r3;
-    sh_c3 = ((inv_t12 - inv_t13 * ln_r12 / ln_r13)
-             / (ln3_r12 - ln3_r13 * ln_r12 / ln_r13));
-    sh_c2 = (inv_t12 - sh_c3 * ln3_r12) / ln_r12;
-    sh_c1 = inv_t1 - sh_c2 * ln_r1 - sh_c3 * ln3_r1;
+    z->sh_c3 = ((inv_t12 - inv_t13 * ln_r12 / ln_r13)
+                / (ln3_r12 - ln3_r13 * ln_r12 / ln_r13));
+    z->sh_c2 = (inv_t12 - z->sh_c3 * ln3_r12) / ln_r12;
+    z->sh_c1 = inv_t1 - z->sh_c2 * ln_r1 - z->sh_c3 * ln3_r1;
 }
 
 // Fraction of full scale the adc reads at the given temperature
 static double
-thermistor_adc(double temp)
+thermistor_adc(struct thermal_zone *z)
 {
-    double inv_t = 1. / (temp - KELVIN_TO_CELSIUS);
-    // Solve for ln(R) using Cardano's formula
-    double y = (sh_c1 - inv_t) / (2. * sh_c3);
-    double x = sqrt(pow(sh_c2 / (3. * sh_c3), 3.) + y*y);
-    double ln_r = cbrt(x - y) - cbrt(x + y);
+    double inv_t = 1. / (z->temp - KELVIN_TO_CELSIUS), ln_r;
+    if (z->sh_c3) {
+        // Solve for ln(R) using Cardano's formula
+        double y = (z->sh_c1 - inv_t) / (2. * z->sh_c3);
+        double x = sqrt(pow(z->sh_c2 / (3. * z->sh_c3), 3.) + y*y);
+        ln_r = cbrt(x - y) - cbrt(x + y);
+    } else {
+        ln_r = (inv_t - z->sh_c1) / z->sh_c2;
+    }
     double r = exp(ln_r);
-    return r / (PULLUP_RESISTOR + r);
+    return r / (z->pullup + r);
 }
 
 
@@ -156,7 +186,7 @@ thermal_adc_read(struct thermal_zone *z, uint16_t adc_max)
     // temperatures finer than one adc step
     static unsigned int seed = 1;
     double dither = (double)rand_r(&seed) / RAND_MAX - .5;
-    double val = thermistor_adc(z->temp) * adc_max + dither;
+    double val = thermistor_adc(z) * adc_max + dither;
     if (val < 0.)
         return 0;
     if (val > adc_max)
@@ -169,11 +199,12 @@ thermal_adc_read(struct thermal_zone *z, uint16_t adc_max)
  * Setup
  ****************************************************************/
 
-// Parse "HEATER_PIN:SENSOR_PIN:PRESET" (eg, "PD7:PA5:hotend")
+// Parse "HEATER_PIN:SENSOR_PIN:PRESET[:THERMISTOR[:PULLUP]]"
+// (eg, "PD7:PA5:hotend" or "PD7:PA5:hotend:104gt2:2200")
 int
 thermal_add(const char *spec)
 {
-    char buf[64], *heater = buf, *sensor, *preset;
+    char buf[64], *heater = buf, *sensor, *preset, *therm, *pullup_str;
     if (strlen(spec) >= sizeof(buf))
         goto fail;
     strcpy(buf, spec);
@@ -185,6 +216,12 @@ thermal_add(const char *spec)
     if (!preset)
         goto fail;
     *preset++ = '\0';
+    therm = strchr(preset, ':');
+    if (therm)
+        *therm++ = '\0';
+    pullup_str = therm ? strchr(therm, ':') : NULL;
+    if (pullup_str)
+        *pullup_str++ = '\0';
 
     uint32_t hpin, spin;
     if (virtual_pin_parse(heater, &hpin) || virtual_pin_parse(sensor, &spin))
@@ -194,7 +231,18 @@ thermal_add(const char *spec)
     for (i = 0; i < sizeof(presets) / sizeof(presets[0]); i++)
         if (strcmp(presets[i].name, preset) == 0)
             p = &presets[i];
-    if (!p || zone_count >= MAX_ZONES)
+    const struct thermistor *t = therm ? NULL : &thermistors[0];
+    for (i = 0; therm && i < sizeof(thermistors) / sizeof(thermistors[0]); i++)
+        if (strcmp(thermistors[i].name, therm) == 0)
+            t = &thermistors[i];
+    double pullup = DEFAULT_PULLUP;
+    if (pullup_str) {
+        char *end;
+        pullup = strtod(pullup_str, &end);
+        if (end == pullup_str || *end || !(pullup > 0.))
+            goto fail;
+    }
+    if (!p || !t || zone_count >= MAX_ZONES)
         goto fail;
     struct virtual_pin *hp = virtual_pin_get(hpin);
     struct virtual_pin *sp = virtual_pin_get(spin);
@@ -206,16 +254,18 @@ thermal_add(const char *spec)
     z->sensor = sp;
     z->preset = p;
     z->temp = AMBIENT_TEMP;
+    z->pullup = pullup;
+    thermistor_setup(z, t);
     hp->heats = z;
     sp->senses = z;
-    if (!sh_c1)
-        thermistor_setup(25., 100000., 150., 1641.9, 250., 226.15);
-    fprintf(stderr, "Thermal zone: heater=%s sensor=%s preset=%s\n"
-            , heater, sensor, preset);
+    fprintf(stderr, "Thermal zone: heater=%s sensor=%s preset=%s"
+            " thermistor=%s pullup=%g\n"
+            , heater, sensor, preset, t->name, pullup);
     return 0;
 fail:
     fprintf(stderr, "Invalid thermal zone '%s' (expected"
-            " HEATER_PIN:SENSOR_PIN:hotend|bed, eg PD7:PA5:hotend)\n", spec);
+            " HEATER_PIN:SENSOR_PIN:hotend|bed[:epcos|104gt2|104nt4|3950|mgb18"
+            "[:PULLUP_OHMS]], eg PD7:PA5:hotend)\n", spec);
     return -1;
 }
 
