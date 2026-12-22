@@ -50,7 +50,8 @@ main(int argc, char **argv)
             serial = optarg;
             break;
         case 'T':
-            // -T HEATER_PIN:SENSOR_PIN:PRESET (repeatable), or -T none
+            // -T HEATER_PIN:SENSOR_PIN:PRESET[:THERMISTOR[:PULLUP]]
+            // (repeatable), or -T none
             custom_zones = 1;
             if (strcmp(optarg, "none") != 0 && thermal_add(optarg))
                 return -1;
@@ -64,7 +65,9 @@ main(int argc, char **argv)
             break;
         default:
             fprintf(stderr, "Usage: %s [-I path]"
-                    " [-T heater_pin:sensor_pin:hotend|bed | -T none]"
+                    " [-T heater_pin:sensor_pin:hotend|bed"
+                    "[:epcos|104gt2|104nt4|3950|mgb18[:pullup_ohms]]"
+                    " | -T none]"
                     " [-E step_pin:[!]dir_pin:[!]endstop_pin"
                     "[:steps_per_mm[:length_mm[:start_mm]]] | -E none]\n"
                     , argv[0]);
