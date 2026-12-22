@@ -89,7 +89,9 @@ RUN <<eot
   )
   virtualenv klippy-env
   ./klippy-env/bin/pip install --no-compile --no-cache-dir -r klipper/scripts/klippy-requirements.txt
-  ./klippy-env/bin/python klipper/klippy/chelper/__init__.py
+  # The image runs on other CPUs than the build host, so build chelper
+  # without Kalico's -march=native (as in Kalico's own scripts/Dockerfile)
+  ./klippy-env/bin/python -c "import sys; sys.path.insert(0, 'klipper/klippy'); import chelper; chelper.check_gcc_option = lambda o: False; chelper.get_ffi()"
 eot
 
 
